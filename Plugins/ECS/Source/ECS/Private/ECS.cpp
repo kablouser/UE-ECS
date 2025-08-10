@@ -33,7 +33,7 @@ void UECSSubsystem::RunChecks()
 	}
 
 	{
-		TUniquePtr<TTypeAgnosticArray<int>> Array = MakeUnique<TTypeAgnosticArray<int>>();
+		TUniquePtr<TTypeAgnosticArray<int32>> Array = MakeUnique<TTypeAgnosticArray<int32>>();
 		ITypeAgnosticArray* Int = Array.Get();
 
 		check(Array->Array.Num() == 0);
@@ -51,7 +51,7 @@ void UECSSubsystem::RunChecks()
 		check(Array->Array[1] == 2);
 
 		TUniquePtr<ITypeAgnosticArray> NewArray = Int->NewArrayWithElement(1);
-		TTypeAgnosticArray<int>* NewArrayPtr = reinterpret_cast<TTypeAgnosticArray<int>*>(NewArray.Get());
+		TTypeAgnosticArray<int32>* NewArrayPtr = reinterpret_cast<TTypeAgnosticArray<int32>*>(NewArray.Get());
 		if (ensure(NewArrayPtr))
 		{
 			check(NewArrayPtr->Array.Num() == 1);
@@ -110,13 +110,13 @@ void UECSSubsystem::RunChecks()
 	{
 		TArray<std::type_index> Types
 		{
-			std::type_index(typeid(int)),
+			std::type_index(typeid(int32)),
 			std::type_index(typeid(float)),
 			std::type_index(typeid(bool)),
-			std::type_index(typeid(int)),
+			std::type_index(typeid(int32)),
 			std::type_index(typeid(float)),
 			std::type_index(typeid(bool)),
-			std::type_index(typeid(int)),
+			std::type_index(typeid(int32)),
 			std::type_index(typeid(float)),
 			std::type_index(typeid(bool)),
 		};
@@ -133,14 +133,14 @@ void UECSSubsystem::RunChecks()
 		struct FTag {};
 		TArray<std::type_index> Types
 		{
-			std::type_index(typeid(int)),
+			std::type_index(typeid(int32)),
 			std::type_index(typeid(float)),
 			std::type_index(typeid(bool)),
 			std::type_index(typeid(FTag)),
 		};
 		TMap<std::type_index, bool> IsTypeEmpty
 		{
-			{std::type_index(typeid(int)),		std::is_empty<int>()},
+			{std::type_index(typeid(int32)),	std::is_empty<int32>()},
 			{std::type_index(typeid(float)),	std::is_empty<float>()},
 			{std::type_index(typeid(bool)),		std::is_empty<bool>()},
 			{std::type_index(typeid(FTag)),		std::is_empty<FTag>()},
@@ -160,13 +160,11 @@ void UECSSubsystem::RunChecks()
 		ensure(Arch0.AddEntity(E2) == 2);
 		check(Arch0.Entities.Num() == 3);
 
-		FEntity R0, R1, R2;
-		ensure(Arch0.RemoveEntity(1, &R1));
-		check(R1 == E1);
+		ensure(Arch0.RemoveEntity(1, E1));
 		check(Arch0.Entities.Num() == 3);
 
 		check(nullptr == Arch0.TypeToComponents.FindByPredicate([](const TUniquePtr<ITypeAgnosticArray>& A) {return A.IsValid();}));
-		Arch0.CreateComponentArrays<int, float, bool>(3);
+		Arch0.CreateComponentArrays<int32, float, bool>(3);
 
 		int32 i = 0;
 		for (const TUniquePtr<ITypeAgnosticArray>& Comps : Arch0.TypeToComponents)
@@ -178,7 +176,7 @@ void UECSSubsystem::RunChecks()
 			else if (ensure(Comps.IsValid()))
 			{
 				
-				TTypeAgnosticArray<int>* ForceArray = reinterpret_cast<TTypeAgnosticArray<int>*>(Comps.Get());
+				TTypeAgnosticArray<int32>* ForceArray = reinterpret_cast<TTypeAgnosticArray<int32>*>(Comps.Get());
 				if (ensure(ForceArray))
 				{
 					check(ForceArray->Array.Num() == 3);
@@ -187,28 +185,131 @@ void UECSSubsystem::RunChecks()
 			i++;
 		}
 
-		check(Arch0.GetComponentsOfType<int>().IsSet());
+		check(Arch0.GetComponentsOfType<int32>().IsSet());
 		check(Arch0.GetComponentsOfType<float>().IsSet());
 		check(Arch0.GetComponentsOfType<bool>().IsSet());
 		check(!Arch0.GetComponentsOfType<FTag>().IsSet());
 
 		check(!Arch0.GetComponentsOfType<double>().IsSet());
 
-		check(Arch0.GetComponentsOfType<int>().GetValue()->Num() == 3);
+		check(Arch0.GetComponentsOfType<int32>().GetValue()->Num() == 3);
 		check(Arch0.GetComponentsOfType<float>().GetValue()->Num() == 3);
 		check(Arch0.GetComponentsOfType<bool>().GetValue()->Num() == 3);
 
-		ensure(SetComponentAtIndex<int>(0, 0));
-		ensure(SetComponentAtIndex<int>(1, 1));
-		ensure(SetComponentAtIndex<int>(2, 2));
+		ensure(Arch0.SetComponentAtIndex<int32>(0, 0));
+		ensure(Arch0.SetComponentAtIndex<int32>(1, 10));
+		ensure(Arch0.SetComponentAtIndex<int32>(2, 20));
 
-
-
+		{
+			TArray<int32>& IntComps = *Arch0.GetComponentsOfType<int32>().GetValue();
+			check(IntComps[0] == 0);
+			check(IntComps[1] == 10);
+			check(IntComps[2] == 20);
+		}
 	}
 
 	check(!FArchetypeComponentIndex().IsMaybeValid());
 
+	{
+		TArray<std::type_index> TypesSet{
+			std::type_index(typeid(int32)),
+			std::type_index(typeid(float)),
+			std::type_index(typeid(bool)),
+			std::type_index(typeid(int32)),
+			std::type_index(typeid(float)),
+		};
+		FArchetypes::CreateTypesSet(TypesSet);
+
+		check(TypesSet.FilterByPredicate(
+			[](std::type_index ti)
+			{
+				return ti == std::type_index(typeid(int32));
+			}).Num() == 1);
+		check(TypesSet.FilterByPredicate(
+			[](std::type_index ti)
+			{
+				return ti == std::type_index(typeid(float));
+			}).Num() == 1);
+		check(TypesSet.FilterByPredicate(
+			[](std::type_index ti)
+			{
+				return ti == std::type_index(typeid(bool));
+			}).Num() == 1);
+		check(!TypesSet.Contains(std::type_index(typeid(double))));
+
+		{
+			FArchetypes A;
+			bool bIsNewA;
+
+			TArray Types = { std::type_index(typeid(int32)),std::type_index(typeid(float)),std::type_index(typeid(float)) };
+			int32 Index = A.GetArchetypeIndexNoComponents(Types, bIsNewA);
+
+			check(bIsNewA);
+			check(Types.FilterByPredicate(
+				[](std::type_index ti)
+				{
+					return ti == std::type_index(typeid(int32));
+				}).Num() == 1);
+			check(Types.FilterByPredicate(
+				[](std::type_index ti)
+				{
+					return ti == std::type_index(typeid(float));
+				}).Num() == 1);
+
+			int32 Index1 = A.GetArchetypeIndexNoComponents(Types, bIsNewA);
+			check(!bIsNewA);
+			check(Index == Index1);
+
+			TArray Types2 = { std::type_index(typeid(int32)),std::type_index(typeid(float)),std::type_index(typeid(float)), std::type_index(typeid(double)) };
+			int32 Index2 = A.GetArchetypeIndexNoComponents(Types2, bIsNewA);
+			check(bIsNewA);
+			check(Index != Index2);
+		}
+
+		{
+			FArchetypes A;
+			int32 Index0 = A.GetArchetypeIndex<int32, float>();
+			int32 Index0Re = A.GetArchetypeIndex<int32, int32, float, float, float>();
+			check(Index0 == Index0Re);
+
+			int32 Index1 = A.GetArchetypeIndex<int32, float, double>();
+			check(Index0 != Index1);
+			int32 Index1Re = A.GetArchetypeIndex<int32, int32, float, float, float, double>();
+			check(Index1 == Index1Re);
+
+			FEntity E0{.Index = 69, .Version = 420};
+			FEntity E0_Old{ .Index = 69, .Version = 20 };
+			struct FInt { int x; };
+			struct FFloat { float x; };
+			struct FTag {};
+
+			A.AddEntity(E0);
+			check(!A.GetComponentOfEntityReadWrite<int>(E0).IsSet());
+			check(!A.GetComponentOfEntityReadWrite<FInt>(E0).IsSet());
+			ensure(A.RemoveEntity(E0_Old) == false);
+			ensure(A.RemoveEntity(E0));
+
+			A.AddEntity(E0, FInt{ 6000 }, FFloat{ 2000.f });
+			check(A.GetComponentOfEntityReadWrite<FInt>(E0).GetValue()->x == 6000);
+			check(A.GetComponentOfEntityReadWrite<FFloat>(E0).GetValue()->x == 2000.f);
+			check(!A.GetComponentOfEntityReadWrite<int>(E0).IsSet());
+
+			ensure(A.UpdateEntity(E0, TTemplatePack<FFloat>(), FTag(), FInt{7000}));
+			check(!A.GetComponentOfEntityReadWrite<FFloat>(E0).IsSet());
+			check(A.GetComponentOfEntityReadWrite<FTag>(E0).IsSet());
+			check(A.GetComponentOfEntityReadWrite<FInt>(E0).GetValue()->x == 7000);
+
+			ensure(!A.UpdateEntity(E0_Old, TTemplatePack<FTag>(), FFloat{}, FInt{ 1000 }));
+			check(!A.GetComponentOfEntityReadWrite<FFloat>(E0).IsSet());
+			check(A.GetComponentOfEntityReadWrite<FTag>(E0).IsSet());
+			check(A.GetComponentOfEntityReadWrite<FInt>(E0).GetValue()->x == 7000);
+
+			A.GetComponentOfEntityReadonly<FInt>(E0);
+		}
+	}
+
 	UE_LOG(LogECS, Display, TEXT("UECSSubsystem::RunChecks Finished"));
+	UE_DEBUG_BREAK();
 }
 
 /*
@@ -232,7 +333,7 @@ void level_up(TQuery<Xp, Health, Health> query)
 	}
 }
 
-int main(int argc, char* argv[])
+int32 main(int32 argc, char* argv[])
 {
 	FArchetypes Archetypes;
 	return 0;
@@ -365,14 +466,11 @@ int32 FArchetype::AddEntity(const FEntity& Entity)
 	}
 }
 
-bool FArchetype::RemoveEntity(int32 ComponentIndex, FEntity* OutRemovedEntity)
+bool FArchetype::RemoveEntity(int32 ComponentIndex, const FEntity& Entity)
 {
 	if (!Entities.IsValidIndex(ComponentIndex)) return false;
+	if (Entities[ComponentIndex] != Entity) return false;
 
-	if (OutRemovedEntity != nullptr)
-	{
-		*OutRemovedEntity = Entities[ComponentIndex];
-	}
 	check(Entities[ComponentIndex].IsMaybeValid());
 	Entities[ComponentIndex] = FEntity();
 	check(!ComponentIndicesNotUsingStack.Contains(ComponentIndex));
@@ -425,17 +523,15 @@ int32 FArchetypes::GetArchetypeIndexNoComponents(TArray<std::type_index>& Types,
 bool FArchetypes::RemoveEntity(const FEntity& Entity)
 {
 	if (!EntityToIndex.IsValidIndex(Entity.Index)) return false;
-	FArchetypeComponentIndex ArchetypeComponentIndex = EntityToIndex[Entity.Index];
-	check(ArchetypeComponentIndex.IsMaybeValid());
-	EntityToIndex[Entity.Index] = FArchetypeComponentIndex();
+	FArchetypeComponentIndex& ArchetypeComponentIndex = EntityToIndex[Entity.Index];
 
 	if (!Archetypes.IsValidIndex(ArchetypeComponentIndex.ArchetypeIndex)) return false;
 	FArchetype& Archetype = Archetypes[ArchetypeComponentIndex.ArchetypeIndex];
 
-	FEntity RemovedEntity;
-	if (ensure(Archetype.RemoveEntity(ArchetypeComponentIndex.ComponentIndex, &RemovedEntity)))
+	if (Archetype.RemoveEntity(ArchetypeComponentIndex.ComponentIndex, Entity))
 	{
-		check(RemovedEntity == Entity);
+		check(ArchetypeComponentIndex.IsMaybeValid());
+		ArchetypeComponentIndex = FArchetypeComponentIndex();
 		return true;
 	}
 	return false;

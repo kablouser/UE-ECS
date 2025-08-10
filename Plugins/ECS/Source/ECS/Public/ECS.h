@@ -19,6 +19,10 @@ namespace std
 	uint32 GetTypeHash(const std::type_index& Other);
 }
 
+// convience for template programming
+template <typename... Ts>
+struct TTemplatePack {};
+
 struct ITypeAgnosticArray
 {
 	virtual ~ITypeAgnosticArray() {}
@@ -109,7 +113,7 @@ struct FArchetype
 
 	// returns ComponentIndex where Entity was allocated
 	int32 AddEntity(const FEntity& Entity);
-	bool RemoveEntity(int32 ComponentIndex, FEntity* OutRemovedEntity = nullptr);
+	bool RemoveEntity(int32 ComponentIndex, const FEntity& Entity);
 
 	template<typename ...Ts>
 	void CreateComponentArrays(int32 ArrayNum)
@@ -187,7 +191,8 @@ struct FArchetypes
 	int32 GetArchetypeIndex()
 	{
 		bool bIsNewArchetype = false;
-		int32 Result = GetArchetypeIndexNoComponents(TArray<std::type_index>{std::type_index(typeid(Ts))...}, bIsNewArchetype);
+		TArray<std::type_index> Types{std::type_index(typeid(Ts))...};
+		int32 Result = GetArchetypeIndexNoComponents(Types, bIsNewArchetype);
 		if (bIsNewArchetype)
 		{
 			Archetypes[Result].CreateComponentArrays<Ts...>(0);
@@ -205,7 +210,7 @@ struct FArchetypes
 		if (Archetype.ComponentIndicesNotUsingStack.IsEmpty())
 		{
 			Archetype.Entities.Add(Entity);
-			ComponentIndex = Archetype.Entities.Num();
+			ComponentIndex = Archetype.Entities.Num() - 1;
 			for (TUniquePtr<ITypeAgnosticArray>& ArchetypeComponents : Archetype.TypeToComponents)
 			{
 				if (ITypeAgnosticArray* Vector = ArchetypeComponents.Get())
@@ -236,9 +241,7 @@ struct FArchetypes
 	// DONE
 	bool RemoveEntity(const FEntity& Entity);
 
-	template <typename... Ts>
-	struct TTypePack {};
-
+	// DONE
 	// Not for updating component data.
 	// Updates entity archetype given types removed and added. Changes archetype once if indeed types have changed.
 	// RemoveTypes is applied first then AddTypes.
@@ -249,7 +252,7 @@ struct FArchetypes
 		typename... AddTypes>
 	bool UpdateEntity(
 		const FEntity& Entity,
-		const TTypePack<RemoveTypes...>&,
+		TTemplatePack<RemoveTypes...>,
 		AddTypes&&... AddComponents)
 	{
 		if (!EntityToIndex.IsValidIndex(Entity.Index)) return false;
@@ -262,17 +265,19 @@ struct FArchetypes
 
 		([&]
 			{
-				ChangeTypes.RemoveSingle(std::type_info(typeid(RemoveTypes)));
+				ChangeTypes.RemoveSingle(std::type_index(typeid(RemoveTypes)));
 			} (), ...);
 
 		([&]
 			{
-				ChangeTypes.Add(std::type_info(typeid(AddTypes)));
+				ChangeTypes.Add(std::type_index(typeid(AddTypes)));
 			} (), ...);
 
 		CreateTypesSet(ChangeTypes);
+		bool bTypesChanged = false;
 		if (OldArchetype.Types != ChangeTypes)
 		{
+			bTypesChanged = true;
 			// archetype actually changed
 
 			bool bIsNewArchetype;
@@ -280,7 +285,7 @@ struct FArchetypes
 
 			FArchetype& NewArchetype = Archetypes[NewArchetypeIndex];
 			FArchetypeComponentIndex NewArchetypeComponentIndex{
-				.ArchetypeIndex = NewArchetype,
+				.ArchetypeIndex = NewArchetypeIndex,
 			};
 			if (bIsNewArchetype)
 			{
@@ -320,23 +325,47 @@ struct FArchetypes
 				}
 			}
 
-			FEntity RemovedEntity;
-			if (ensure(OldArchetype.RemoveEntity(ArchetypeComponentIndex->ComponentIndex, &RemovedEntity)))
-			{
-				check(RemovedEntity == Entity);
-			}
+			ensure(OldArchetype.RemoveEntity(ArchetypeComponentIndex->ComponentIndex, Entity));
 			*ArchetypeComponentIndex = NewArchetypeComponentIndex;
 		}
 
 		// move in new components
 		(Archetypes[ArchetypeComponentIndex->ArchetypeIndex].SetComponentAtIndex(
 			ArchetypeComponentIndex->ComponentIndex, MoveTemp(AddComponents)), ...);
+		return bTypesChanged;
+	}
+
+	// DONE
+	template<typename T>
+	TOptional<T*> GetComponentOfEntityReadWrite(const FEntity& Entity)
+	{
+		if (!EntityToIndex.IsValidIndex(Entity.Index)) return {};
+		FArchetypeComponentIndex& ArchetypeComponentIndex = EntityToIndex[Entity.Index];
+		check(ArchetypeComponentIndex.IsMaybeValid());
+
+		if (!ensure(Archetypes.IsValidIndex(ArchetypeComponentIndex.ArchetypeIndex))) return {};
+		FArchetype& Archetype = Archetypes[ArchetypeComponentIndex.ArchetypeIndex];
+
+		check(
+			Archetype.Entities.IsValidIndex(ArchetypeComponentIndex.ComponentIndex) &&
+			Archetype.Entities[ArchetypeComponentIndex.ComponentIndex] == Entity);
+
+		TOptional<TArray<T>*> OptionalComponents = Archetype.GetComponentsOfType<T>();
+		if (!ensure(OptionalComponents.IsSet() && OptionalComponents.GetValue() != nullptr)) return {};
+
+		TArray<T>& Components = *OptionalComponents.GetValue();
+		if (!ensure(Components.IsValidIndex(ArchetypeComponentIndex.ComponentIndex))) return {};
+
+		return &Components[ArchetypeComponentIndex.ComponentIndex];
+	}
+
+	template<typename T>
+	TOptional<const T*> GetComponentOfEntityReadonly(const FEntity& Entity)
+	{
+		return TOptional<const T*>(GetComponentOfEntityReadWrite<T>(Entity).Get(nullptr));
 	}
 
 	/*
-	template<typename T>
-	optional<T&> GetComponentOfEntity(const FArchetypeEntityId& ArchetypeEntityId);
-
 	// returns ({entities matching type ...}, {{components by archetype} ...})
 	// num of entities = sum of all components
 	template<typename T>
@@ -438,8 +467,8 @@ struct TQuery
 
 	struct Iterator
 	{
-		int i = 0;
-		Iterator(int i) : i(i) {}
+		int32 i = 0;
+		Iterator(int32 i) : i(i) {}
 		Iterator& operator++()
 		{
 			i++;
