@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "ECS.h"
+#include <mutex>
 
 DEFINE_LOG_CATEGORY_STATIC(LogECS, Display, All);
 
@@ -41,15 +42,6 @@ void UECSSubsystem::Deinitialize()
 void UECSSubsystem::RunChecks()
 {
 	using namespace ECS;
-
-	{
-		float x = 123.f;
-		long y = 123;
-		float* xptr = &x;
-		long* yptr = &y;
-		TTuple<float*, long*> t = MakeTuple(xptr, yptr);
-		TTuple<const float*, long*> t2 = t;
-	}
 
 	{
 		uint32 HashFloat = std::GetTypeHash(std::type_index(typeid(float)));
@@ -436,11 +428,12 @@ void UECSSubsystem::RunChecks()
 		struct FFloat { float x; };
 		struct FTag {};
 
-		struct S
+		struct TestSystemEntities
 		{
 			static void System1(TQuery<FInt> Query)
 			{
-				int32 Match[4]{0};
+				SCOPED_NAMED_EVENT(System1, FColor::White);
+				int32 Match[4]{ 0 };
 				for (auto [Entity, Comps] : Query)
 				{
 					switch (Entity.Index)
@@ -466,6 +459,7 @@ void UECSSubsystem::RunChecks()
 
 			static void System2(TQuery<FInt, FFloat> Query)
 			{
+				SCOPED_NAMED_EVENT(System2, FColor::White);
 				int32 Match[4]{ 0 };
 				for (auto [Entity, Comps] : Query)
 				{
@@ -488,6 +482,7 @@ void UECSSubsystem::RunChecks()
 
 			static void System3(TQuery<const FInt, FFloat>::Without<FTag> Query)
 			{
+				SCOPED_NAMED_EVENT(System3, FColor::White);
 				int32 Match[4]{ 0 };
 				for (auto [Entity, Comps] : Query)
 				{
@@ -505,31 +500,139 @@ void UECSSubsystem::RunChecks()
 			}
 		};
 
-		FRunner Runner;
-		FEntity E0 = Runner.NewEntityWithComps();
-		FEntity E1 = Runner.NewEntityWithComps(FInt{ 1 });
-		FEntity E2 = Runner.NewEntityWithComps(FInt{ 2 }, FFloat{ 2.f });
-		FEntity E3 = Runner.NewEntityWithComps(FInt{ 3 }, FFloat{ 3.f }, FTag{});
+		{
+			FRunner Runner;
+			FEntity E0 = Runner.NewEntityWithComps();
+			FEntity E1 = Runner.NewEntityWithComps(FInt{ 1 });
+			FEntity E2 = Runner.NewEntityWithComps(FInt{ 2 }, FFloat{ 2.f });
+			FEntity E3 = Runner.NewEntityWithComps(FInt{ 3 }, FFloat{ 3.f }, FTag{});
 
-		Runner
-			.AddSystem(EScheduleLabel::Startup, S::System1)
-			.AddSystem(EScheduleLabel::Startup, S::System2)
-			.AddSystem(EScheduleLabel::Startup, S::System3);
+			Runner
+				.AddSystem(EScheduleLabel::Startup, TestSystemEntities::System1)
+				.AddSystem(EScheduleLabel::Startup, TestSystemEntities::System2)
+				.AddSystem(EScheduleLabel::Startup, TestSystemEntities::System3);
 
-		check(Runner.Systems[(int32)EScheduleLabel::Startup][0]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
-		check(!Runner.Systems[(int32)EScheduleLabel::Startup][0]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(Runner.Systems[(int32)EScheduleLabel::Startup][0]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(!Runner.Systems[(int32)EScheduleLabel::Startup][0]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
 
-		check(Runner.Systems[(int32)EScheduleLabel::Startup][1]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
-		check(!Runner.Systems[(int32)EScheduleLabel::Startup][1]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
-		check(Runner.Systems[(int32)EScheduleLabel::Startup][1]->WriteOnlyTypes.Contains(std::type_index(typeid(FFloat))));
-		check(!Runner.Systems[(int32)EScheduleLabel::Startup][1]->ReadOnlyTypes.Contains(std::type_index(typeid(FFloat))));
+			check(Runner.Systems[(int32)EScheduleLabel::Startup][1]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(!Runner.Systems[(int32)EScheduleLabel::Startup][1]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(Runner.Systems[(int32)EScheduleLabel::Startup][1]->WriteOnlyTypes.Contains(std::type_index(typeid(FFloat))));
+			check(!Runner.Systems[(int32)EScheduleLabel::Startup][1]->ReadOnlyTypes.Contains(std::type_index(typeid(FFloat))));
 
-		check(!Runner.Systems[(int32)EScheduleLabel::Startup][2]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
-		check(Runner.Systems[(int32)EScheduleLabel::Startup][2]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
-		check(Runner.Systems[(int32)EScheduleLabel::Startup][2]->WriteOnlyTypes.Contains(std::type_index(typeid(FFloat))));
-		check(!Runner.Systems[(int32)EScheduleLabel::Startup][2]->ReadOnlyTypes.Contains(std::type_index(typeid(FFloat))));
+			check(!Runner.Systems[(int32)EScheduleLabel::Startup][2]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(Runner.Systems[(int32)EScheduleLabel::Startup][2]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(Runner.Systems[(int32)EScheduleLabel::Startup][2]->WriteOnlyTypes.Contains(std::type_index(typeid(FFloat))));
+			check(!Runner.Systems[(int32)EScheduleLabel::Startup][2]->ReadOnlyTypes.Contains(std::type_index(typeid(FFloat))));
 
-		Runner.Run();
+			Runner.Run();
+		}
+
+		struct TestSystemRW
+		{
+			static void SystemConstInt(TQuery<const FInt> Query)
+			{
+				SCOPED_NAMED_EVENT(SystemConstInt, FColor::White);
+				for (auto [Entity, Comps] : Query)
+				{
+					check(Comps.Get<0>()->x == 0);
+				}
+
+				FPlatformProcess::Sleep(1.f);
+			}
+
+			static void SystemConstFloat(TQuery<const FFloat> Query)
+			{
+				SCOPED_NAMED_EVENT(SystemConstFloat, FColor::White);
+				for (auto [Entity, Comps] : Query)
+				{
+					check(Comps.Get<0>()->x == 0);
+				}
+
+				FPlatformProcess::Sleep(1.f);
+			}
+
+			static void SystemConstIntWFloat(TQuery<const FInt, FFloat> Query)
+			{
+				SCOPED_NAMED_EVENT(SystemConstIntWFloat, FColor::White);
+				for (auto [Entity, Comps] : Query)
+				{
+					check(Comps.Get<0>()->x == 0);
+					check(Comps.Get<1>()->x == 0.0f);
+					Comps.Get<1>()->x = 1.0f;
+				}
+
+				FPlatformProcess::Sleep(1.f);
+
+				for (auto [Entity, Comps] : Query)
+				{
+					Comps.Get<1>()->x = 0.0f;
+				}
+			}
+
+			static void SystemWIntConstFloat(TQuery<FInt, const FFloat> Query)
+			{
+				SCOPED_NAMED_EVENT(SystemWIntConstFloat, FColor::White);
+				for (auto [Entity, Comps] : Query)
+				{
+					check(Comps.Get<0>()->x == 0);
+					check(Comps.Get<1>()->x == 0.0f);
+					Comps.Get<0>()->x = 1;
+				}
+
+				FPlatformProcess::Sleep(1.f);
+
+				for (auto [Entity, Comps] : Query)
+				{
+					Comps.Get<0>()->x = 0;
+				}
+			}
+
+			static void SystemWIntWFloat(TQuery<FInt, FFloat> Query)
+			{
+				SCOPED_NAMED_EVENT(SystemWIntWFloat, FColor::White);
+				for (auto [Entity, Comps] : Query)
+				{
+					check(Comps.Get<0>()->x == 0);
+					check(Comps.Get<1>()->x == 0.0f);
+					Comps.Get<0>()->x = 1;
+					Comps.Get<1>()->x = 1.f;
+				}
+
+				FPlatformProcess::Sleep(1.f);
+
+				for (auto [Entity, Comps] : Query)
+				{
+					Comps.Get<0>()->x = 0;
+					Comps.Get<1>()->x = 0.f;
+				}
+			}
+		};
+
+		{
+			FRunner Runner;
+			Runner.NewEntityWithComps();
+			Runner.NewEntityWithComps();
+			Runner.NewEntityWithComps(FInt{ 0 });
+			Runner.NewEntityWithComps(FInt{ 0 });
+			Runner.NewEntityWithComps(FInt{ 0 });
+			Runner.NewEntityWithComps(FFloat{ 0 });
+			Runner.NewEntityWithComps(FFloat{ 0 });
+			Runner.NewEntityWithComps(FFloat{ 0 });
+			Runner.NewEntityWithComps(FInt{ 0 }, FFloat{ 0.f });
+			Runner.NewEntityWithComps(FInt{ 0 }, FFloat{ 0.f });
+			Runner.NewEntityWithComps(FInt{ 0 }, FFloat{ 0.f });
+
+			TRACE_BOOKMARK(TEXT("Parallel Test"));
+			SCOPED_NAMED_EVENT(Parallel_Test, FColor::White);
+			Runner
+				.AddSystem(EScheduleLabel::Startup, TestSystemRW::SystemConstInt)
+				.AddSystem(EScheduleLabel::Startup, TestSystemRW::SystemConstFloat)
+				.AddSystem(EScheduleLabel::Startup, TestSystemRW::SystemConstIntWFloat)
+				.AddSystem(EScheduleLabel::Startup, TestSystemRW::SystemWIntConstFloat)
+				.AddSystem(EScheduleLabel::Startup, TestSystemRW::SystemWIntWFloat);
+			Runner.Run();
+		}
 	}
 
 	UE_LOG(LogECS, Display, TEXT("UECSSubsystem::RunChecks Finished"));
@@ -816,6 +919,7 @@ namespace ECS
 					EParallelForFlags::Unbalanced);
 			}
 		}
+
 		return *this;
 	}
 
