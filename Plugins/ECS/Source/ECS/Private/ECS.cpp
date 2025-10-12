@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "ECS.h"
+#include "ECSImpl.h"
 #include <mutex>
 
 DEFINE_LOG_CATEGORY_STATIC(LogECS, Display, All);
@@ -9,7 +10,48 @@ DEFINE_LOG_CATEGORY_STATIC(LogECS, Display, All);
 #undef LOCTEXT_NAMESPACE
 IMPLEMENT_MODULE(FECSModule, ECS)
 
+/*
+DONE
+add_systems with var args
+template impl file separation
+
+TODO
+
+TQuery::Get(FEntity) O(1)
+	impl TTuple<Ts*...> TQuery::Get(const FEntity& Entity) const
+
+Actually run start and update. Actually implement subsystem. Hook in tick
+
+commands. New/Destroy entity and New/Destroy resources. or edit any
+
+Local
+Resource
+Events. EventReader, EventWriter
+
+system running order conditions.
+system running order config file settings. dev settings or something.
+
+Added<T> for comps and res
+Removed<T> for comps and res
+Changed<T> for comps and res. Create mut deref wrapper around TQuery results
+
+ensure you cant do queries with T& and const T because type id doesn't care but our templates do
+*/
+
 UE_DISABLE_OPTIMIZATION
+// TODO REMOVE
+template<typename ...WithTypes>
+void PrintTypeNames(ECS::TParameterPack<WithTypes...>)
+{
+	([&]
+		{
+			auto v1 = typeid(WithTypes).raw_name();
+			auto v2 = typeid(WithTypes).name();
+
+			int x36363 = 46456;
+		} (), ...);
+}
+
 void UECSSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
 	checkCode(RunChecks());
@@ -20,24 +62,6 @@ void UECSSubsystem::Deinitialize()
 {
 	UE_LOG(LogECS, Display, TEXT("UECSSubsystem::Deinitialize"));
 }
-
-//template<typename T, int32... Indices>
-//auto Bar(T* tuplePtr, std::index_sequence<Indices...>)
-//{
-//	return std::make_tuple(tuplePtr->Get<Indices>()...);
-//}
-//
-//template<typename ...Ts>
-///*TTuple<FEntity, Ts*...>*/void Foo()
-//{
-//	/*return MakeTuple(
-//		FEntity(),
-//		Input[TMakeIntegerSequence<int32, sizeof...(Ts)>...][Index]
-//	);*/
-//	TTuple<Ts...> vals;
-//	auto t = Bar(&vals, std::make_index_sequence<sizeof...(Ts)>{});
-//	int breakI = 56;
-//}
 
 void UECSSubsystem::RunChecks()
 {
@@ -96,36 +120,36 @@ void UECSSubsystem::RunChecks()
 	}
 
 	{
-		FEntities Entities;
-		check(Entities.EntityVersions.Num() == 0);
-		check(Entities.EntityNotUsingStack.Num() == 0);
+		FEngine Engine;
+		check(Engine.EntityVersions.Num() == 0);
+		check(Engine.EntityNotUsingStack.Num() == 0);
 
-		FEntity E0 = Entities.NewInternal();
+		FEntity E0 = Engine.NewEntity();
 		check(E0.IsMaybeValid());
-		check(Entities.IsValid(E0));
-		check(Entities.EntityVersions.Num() == 1);
-		check(Entities.EntityNotUsingStack.Num() == 0);
+		check(Engine.IsValidEntity(E0));
+		check(Engine.EntityVersions.Num() == 1);
+		check(Engine.EntityNotUsingStack.Num() == 0);
 
-		FEntity E1 = Entities.NewInternal();
+		FEntity E1 = Engine.NewEntity();
 		check(E0 != E1);
 		check(E1.IsMaybeValid());
-		check(Entities.IsValid(E1));
-		check(Entities.EntityVersions.Num() == 2);
-		check(Entities.EntityNotUsingStack.Num() == 0);
+		check(Engine.IsValidEntity(E1));
+		check(Engine.EntityVersions.Num() == 2);
+		check(Engine.EntityNotUsingStack.Num() == 0);
 
-		ensure(Entities.DestroyInternal(E0));
-		check(!Entities.IsValid(E0));
-		check(Entities.EntityVersions.Num() == 2);
-		check(Entities.EntityNotUsingStack.Num() == 1);
+		ensure(Engine.DestroyEntity(E0));
+		check(!Engine.IsValidEntity(E0));
+		check(Engine.EntityVersions.Num() == 2);
+		check(Engine.EntityNotUsingStack.Num() == 1);
 
-		ensure(!Entities.DestroyInternal(E0));
+		ensure(!Engine.DestroyEntity(E0));
 
-		FEntity E2 = Entities.NewInternal();
+		FEntity E2 = Engine.NewEntity();
 		check(E0 != E2);
 		check(E2.IsMaybeValid());
-		check(Entities.IsValid(E2));
-		check(Entities.EntityVersions.Num() == 2);
-		check(Entities.EntityNotUsingStack.Num() == 0);
+		check(Engine.IsValidEntity(E2));
+		check(Engine.EntityVersions.Num() == 2);
+		check(Engine.EntityNotUsingStack.Num() == 0);
 	}
 
 	{
@@ -141,7 +165,7 @@ void UECSSubsystem::RunChecks()
 			std::type_index(typeid(float)),
 			std::type_index(typeid(bool)),
 		};
-		FArchetypes::CreateTypesSet(Types);
+		CreateTypesSet(Types);
 
 		for (int32 i = 1; i < Types.Num(); i++)
 		{
@@ -166,14 +190,14 @@ void UECSSubsystem::RunChecks()
 			{std::type_index(typeid(bool)),		std::is_empty<bool>()},
 			{std::type_index(typeid(FTag)),		std::is_empty<FTag>()},
 		};
-		FArchetypes::CreateTypesSet(Types);
+		CreateTypesSet(Types);
 		FArchetype Arch0(Types);
 		check(Arch0.Types.Num() == 4);
 
-		FEntities Entities;
-		FEntity E0 = Entities.NewInternal();
-		FEntity E1 = Entities.NewInternal();
-		FEntity E2 = Entities.NewInternal();
+		FEngine Engine;
+		FEntity E0 = Engine.NewEntity();
+		FEntity E1 = Engine.NewEntity();
+		FEntity E2 = Engine.NewEntity();
 
 		check(Arch0.Entities.Num() == 0);
 		ensure(Arch0.NewEntity(E0) == 0);
@@ -181,11 +205,11 @@ void UECSSubsystem::RunChecks()
 		ensure(Arch0.NewEntity(E2) == 2);
 		check(Arch0.Entities.Num() == 3);
 
-		ensure(Arch0.DestroyEntity(1, E1));
+		ensure(Engine.DestroyEntity(E1));
 		check(Arch0.Entities.Num() == 3);
 
 		check(nullptr == Arch0.TypeToComponents.FindByPredicate([](const TUniquePtr<ITypeAgnosticArray>& A) {return A.IsValid();}));
-		Arch0.CreateComponentArrays<int32, float, bool>(3);
+		Arch0.NewComponentArrays<int32, float, bool>(3);
 
 		int32 i = 0;
 		for (const TUniquePtr<ITypeAgnosticArray>& Comps : Arch0.TypeToComponents)
@@ -239,7 +263,7 @@ void UECSSubsystem::RunChecks()
 			std::type_index(typeid(int32)),
 			std::type_index(typeid(float)),
 		};
-		FArchetypes::CreateTypesSet(TypesSet);
+		CreateTypesSet(TypesSet);
 
 		check(TypesSet.FilterByPredicate(
 			[](std::type_index ti)
@@ -259,7 +283,7 @@ void UECSSubsystem::RunChecks()
 		check(!TypesSet.Contains(std::type_index(typeid(double))));
 
 		{
-			FArchetypes A;
+			FEngine A;
 			bool bIsNewA;
 
 			TArray Types = { std::type_index(typeid(int32)),std::type_index(typeid(float)),std::type_index(typeid(float)) };
@@ -291,7 +315,7 @@ void UECSSubsystem::RunChecks()
 		struct FFloat { float x; };
 		struct FTag {};
 		{
-			FArchetypes A;
+			FEngine A;
 			int32 Index0 = A.GetArchetypeIndex<int32, float>();
 			int32 Index0Re = A.GetArchetypeIndex<int32, int32, float, float, float>();
 			check(Index0 == Index0Re);
@@ -301,14 +325,13 @@ void UECSSubsystem::RunChecks()
 			int32 Index1Re = A.GetArchetypeIndex<int32, int32, float, float, float, double>();
 			check(Index1 == Index1Re);
 
-			FEntity E0{ .Index = 69, .Version = 420 };
+			FEntity E0 = A.NewEntity();
 
-			A.NewEntityInternal(E0);
 			check(!A.GetComponentOfEntityReadWrite<int>(E0).IsSet());
 			check(!A.GetComponentOfEntityReadWrite<FInt>(E0).IsSet());
-			ensure(A.DestroyEntityInternal(E0));
+			ensure(A.DestroyEntity(E0));
 
-			A.NewEntityInternal(E0, FInt{ 6000 }, FFloat{ 2000.f });
+			E0 = A.NewEntityWithComps(FInt{ 6000 }, FFloat{ 2000.f });
 			check(A.GetComponentOfEntityReadWrite<FInt>(E0).GetValue()->x == 6000);
 			check(A.GetComponentOfEntityReadWrite<FFloat>(E0).GetValue()->x == 2000.f);
 			check(!A.GetComponentOfEntityReadWrite<int>(E0).IsSet());
@@ -328,7 +351,7 @@ void UECSSubsystem::RunChecks()
 		}
 
 		{
-			FArchetypes A;
+			FEngine A;
 
 			FEntity EInt{ .Index = 0, .Version = 4 };
 			FEntity EIntFloat{ .Index = 1, .Version = 5 };
@@ -501,31 +524,33 @@ void UECSSubsystem::RunChecks()
 		};
 
 		{
-			FRunner Runner;
-			FEntity E0 = Runner.NewEntityWithComps();
-			FEntity E1 = Runner.NewEntityWithComps(FInt{ 1 });
-			FEntity E2 = Runner.NewEntityWithComps(FInt{ 2 }, FFloat{ 2.f });
-			FEntity E3 = Runner.NewEntityWithComps(FInt{ 3 }, FFloat{ 3.f }, FTag{});
+			FEngine Engine;
+			FEntity E0 = Engine.NewEntityWithComps();
+			FEntity E1 = Engine.NewEntityWithComps(FInt{ 1 });
+			FEntity E2 = Engine.NewEntityWithComps(FInt{ 2 }, FFloat{ 2.f });
+			FEntity E3 = Engine.NewEntityWithComps(FInt{ 3 }, FFloat{ 3.f }, FTag{});
 
-			Runner
+			Engine
 				.AddSystem(EScheduleLabel::Startup, TestSystemEntities::System1)
 				.AddSystem(EScheduleLabel::Startup, TestSystemEntities::System2)
 				.AddSystem(EScheduleLabel::Startup, TestSystemEntities::System3);
 
-			check(Runner.Systems[(int32)EScheduleLabel::Startup][0]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
-			check(!Runner.Systems[(int32)EScheduleLabel::Startup][0]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(Engine.Systems[(int32)EScheduleLabel::Startup][0]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(!Engine.Systems[(int32)EScheduleLabel::Startup][0]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
 
-			check(Runner.Systems[(int32)EScheduleLabel::Startup][1]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
-			check(!Runner.Systems[(int32)EScheduleLabel::Startup][1]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
-			check(Runner.Systems[(int32)EScheduleLabel::Startup][1]->WriteOnlyTypes.Contains(std::type_index(typeid(FFloat))));
-			check(!Runner.Systems[(int32)EScheduleLabel::Startup][1]->ReadOnlyTypes.Contains(std::type_index(typeid(FFloat))));
+			check(Engine.Systems[(int32)EScheduleLabel::Startup][1]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(!Engine.Systems[(int32)EScheduleLabel::Startup][1]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(Engine.Systems[(int32)EScheduleLabel::Startup][1]->WriteOnlyTypes.Contains(std::type_index(typeid(FFloat))));
+			check(!Engine.Systems[(int32)EScheduleLabel::Startup][1]->ReadOnlyTypes.Contains(std::type_index(typeid(FFloat))));
 
-			check(!Runner.Systems[(int32)EScheduleLabel::Startup][2]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
-			check(Runner.Systems[(int32)EScheduleLabel::Startup][2]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
-			check(Runner.Systems[(int32)EScheduleLabel::Startup][2]->WriteOnlyTypes.Contains(std::type_index(typeid(FFloat))));
-			check(!Runner.Systems[(int32)EScheduleLabel::Startup][2]->ReadOnlyTypes.Contains(std::type_index(typeid(FFloat))));
+			//PrintTypeNames(FSystemParamInnerTypes<TQuery<float, int, bool>::Without<double>>::InnerTypes{});
 
-			Runner.Run();
+			check(!Engine.Systems[(int32)EScheduleLabel::Startup][2]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(Engine.Systems[(int32)EScheduleLabel::Startup][2]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
+			check(Engine.Systems[(int32)EScheduleLabel::Startup][2]->WriteOnlyTypes.Contains(std::type_index(typeid(FFloat))));
+			check(!Engine.Systems[(int32)EScheduleLabel::Startup][2]->ReadOnlyTypes.Contains(std::type_index(typeid(FFloat))));
+
+			Engine.Run();
 		}
 
 		struct TestSystemRW
@@ -610,34 +635,35 @@ void UECSSubsystem::RunChecks()
 		};
 
 		{
-			FRunner Runner;
-			Runner.NewEntityWithComps();
-			Runner.NewEntityWithComps();
-			Runner.NewEntityWithComps(FInt{ 0 });
-			Runner.NewEntityWithComps(FInt{ 0 });
-			Runner.NewEntityWithComps(FInt{ 0 });
-			Runner.NewEntityWithComps(FFloat{ 0 });
-			Runner.NewEntityWithComps(FFloat{ 0 });
-			Runner.NewEntityWithComps(FFloat{ 0 });
-			Runner.NewEntityWithComps(FInt{ 0 }, FFloat{ 0.f });
-			Runner.NewEntityWithComps(FInt{ 0 }, FFloat{ 0.f });
-			Runner.NewEntityWithComps(FInt{ 0 }, FFloat{ 0.f });
+			FEngine Engine;
+			Engine.NewEntityWithComps();
+			Engine.NewEntityWithComps();
+			Engine.NewEntityWithComps(FInt{ 0 });
+			Engine.NewEntityWithComps(FInt{ 0 });
+			Engine.NewEntityWithComps(FInt{ 0 });
+			Engine.NewEntityWithComps(FFloat{ 0 });
+			Engine.NewEntityWithComps(FFloat{ 0 });
+			Engine.NewEntityWithComps(FFloat{ 0 });
+			Engine.NewEntityWithComps(FInt{ 0 }, FFloat{ 0.f });
+			Engine.NewEntityWithComps(FInt{ 0 }, FFloat{ 0.f });
+			Engine.NewEntityWithComps(FInt{ 0 }, FFloat{ 0.f });
 
 			TRACE_BOOKMARK(TEXT("Parallel Test"));
 			SCOPED_NAMED_EVENT(Parallel_Test, FColor::White);
-			Runner
-				.AddSystem(EScheduleLabel::Startup, TestSystemRW::SystemConstInt)
-				.AddSystem(EScheduleLabel::Startup, TestSystemRW::SystemConstFloat)
-				.AddSystem(EScheduleLabel::Startup, TestSystemRW::SystemConstIntWFloat)
-				.AddSystem(EScheduleLabel::Startup, TestSystemRW::SystemWIntConstFloat)
-				.AddSystem(EScheduleLabel::Startup, TestSystemRW::SystemWIntWFloat);
-			Runner.Run();
+			Engine.AddSystems(EScheduleLabel::Startup,
+				TestSystemRW::SystemConstInt,
+				TestSystemRW::SystemConstFloat,
+				TestSystemRW::SystemConstIntWFloat,
+				TestSystemRW::SystemWIntConstFloat,
+				TestSystemRW::SystemWIntWFloat);
+			Engine.Run();
 		}
 	}
 
 	UE_LOG(LogECS, Display, TEXT("UECSSubsystem::RunChecks Finished"));
 	UE_DEBUG_BREAK();
 }
+
 
 /*
 struct Xp
@@ -725,38 +751,10 @@ uint32 std::GetTypeHash(const std::type_index& Other)
 
 namespace ECS
 {
-	FEntity FEntities::NewInternal()
-	{
-		if (EntityNotUsingStack.IsEmpty())
-		{
-			EntityVersions.Add(0);
-			return { .Index = EntityVersions.Num() - 1, .Version = 0 };
-		}
-		int32 Reuse = EntityNotUsingStack.Pop();
-		return { .Index = Reuse, .Version = EntityVersions[Reuse] };
-	}
-
 	uint32 GetTypeHash(const FEntity& Entity)
 	{
 		return HashCombine(::GetTypeHash(Entity.Index), Entity.Version);
 	}
-
-	bool FEntities::IsValid(const FEntity& Entity) const
-	{
-		return EntityVersions.IsValidIndex(Entity.Index) && EntityVersions[Entity.Index] == Entity.Version;
-	}
-
-	bool FEntities::DestroyInternal(const FEntity& Entity)
-	{
-		if (IsValid(Entity))
-		{
-			++EntityVersions[Entity.Index];
-			EntityNotUsingStack.Add(Entity.Index);
-			return true;
-		}
-		return false;
-	}
-
 
 	FArchetype::FArchetype(const TArray<std::type_index>& InTypes) :
 		Types(InTypes)
@@ -795,39 +793,12 @@ namespace ECS
 		}
 	}
 
-	bool FArchetype::DestroyEntity(int32 ComponentIndex, const FEntity& Entity)
+	bool FEngine::IsValidEntity(const FEntity& Entity) const
 	{
-		if (!Entities.IsValidIndex(ComponentIndex)) return false;
-		// dont check version because we are relaxed
-		if (Entities[ComponentIndex].Index != Entity.Index) return false;
-
-		check(Entities[ComponentIndex].IsMaybeValid());
-		Entities[ComponentIndex] = FEntity();
-		check(!ComponentIndicesNotUsingStack.Contains(ComponentIndex));
-		ComponentIndicesNotUsingStack.Add(ComponentIndex);
-
-		// Actual component data is left as is. No destructor called because unsafereturn true;
-		// TODO could shrink components array
-		return true;
+		return EntityVersions.IsValidIndex(Entity.Index) && EntityVersions[Entity.Index] == Entity.Version;
 	}
 
-	void FArchetypes::CreateTypesSet(TArray<std::type_index>& Types)
-	{
-		TArray<std::type_index> CheckCopy = Types;
-
-		Types.StableSort();
-		for (int32 i = 1; i < Types.Num(); i++)
-		{
-			if (Types[i - 1] == Types[i])
-			{
-				Types.RemoveAt(i);
-				i--;
-				continue;
-			}
-		}
-	}
-
-	int32 FArchetypes::GetArchetypeIndexNoComponents(TArray<std::type_index>& Types, bool& bIsNewArchetype)
+	int32 FEngine::GetArchetypeIndexNoComponents(TArray<std::type_index>& Types, bool& bIsNewArchetype)
 	{
 		CreateTypesSet(Types);
 
@@ -850,24 +821,7 @@ namespace ECS
 		}
 	}
 
-	bool FArchetypes::DestroyEntityInternal(const FEntity& Entity)
-	{
-		if (!EntityToIndex.IsValidIndex(Entity.Index)) return false;
-		FArchetypeComponentIndex& ArchetypeComponentIndex = EntityToIndex[Entity.Index];
-
-		if (!Archetypes.IsValidIndex(ArchetypeComponentIndex.ArchetypeIndex)) return false;
-		FArchetype& Archetype = Archetypes[ArchetypeComponentIndex.ArchetypeIndex];
-
-		if (Archetype.DestroyEntity(ArchetypeComponentIndex.ComponentIndex, Entity))
-		{
-			check(ArchetypeComponentIndex.IsMaybeValid());
-			ArchetypeComponentIndex = FArchetypeComponentIndex();
-			return true;
-		}
-		return false;
-	}
-
-	FRunner& FRunner::Run()
+	FEngine& FEngine::Run()
 	{
 		struct FParallelWork
 		{
@@ -923,18 +877,69 @@ namespace ECS
 		return *this;
 	}
 
-	FEntity FRunner::NewEntity()
+	FEntity FEngine::NewEntity()
 	{
-		FEntity Result = Entities.NewInternal();
-		Archetypes.NewEntityInternal(Result);
+		FEntity Result;
+		if (EntityNotUsingStack.IsEmpty())
+		{
+			EntityVersions.Add(0);
+			Result = { .Index = EntityVersions.Num() - 1, .Version = 0 };
+		}
+		else
+		{
+			int32 Reuse = EntityNotUsingStack.Pop();
+			Result = { .Index = Reuse, .Version = EntityVersions[Reuse] };
+		}
+
+		NewEntityInternal(Result);
 		return Result;
 	}
 
-	bool FRunner::DestroyEntity(const FEntity& Entity)
+	bool FEngine::DestroyEntity(const FEntity& Entity, bool bDestroyEntityVersion)
 	{
-		bool Res0 = Entities.DestroyInternal(Entity);
-		bool Res1 = Archetypes.DestroyEntityInternal(Entity);
-		check(Res0 == Res1);
-		return Res0 && Res1;
+		if (!IsValidEntity(Entity)) return false;
+		if (!EntityToIndex.IsValidIndex(Entity.Index)) return false;
+		FArchetypeComponentIndex& ArchetypeComponentIndex = EntityToIndex[Entity.Index];
+		if (!ensure(ArchetypeComponentIndex.IsMaybeValid())) return false;
+		int32 ArchetypeIndex = ArchetypeComponentIndex.ArchetypeIndex;
+		int32 ComponentIndex = ArchetypeComponentIndex.ComponentIndex;
+
+		if (!Archetypes.IsValidIndex(ArchetypeIndex)) return false;
+		FArchetype& Archetype = Archetypes[ArchetypeIndex];
+
+		if (Archetype.Entities[ComponentIndex].Index != Entity.Index) return false;
+
+		check(Archetype.Entities[ComponentIndex].IsMaybeValid());
+		Archetype.Entities[ComponentIndex] = FEntity();
+		checkSlow(!Archetype.ComponentIndicesNotUsingStack.Contains(ComponentIndex));
+		Archetype.ComponentIndicesNotUsingStack.Add(ComponentIndex);
+
+		// Actual component data is left as is. No destructor called because unsafereturn true;
+		// TODO could shrink components array
+
+		if (bDestroyEntityVersion)
+		{
+			++EntityVersions[Entity.Index];
+			EntityNotUsingStack.Add(Entity.Index);
+		}
+
+		ArchetypeComponentIndex = FArchetypeComponentIndex();
+		return true;
+	}
+
+	void CreateTypesSet(TArray<std::type_index>& Types)
+	{
+		TArray<std::type_index> CheckCopy = Types;
+
+		Types.StableSort();
+		for (int32 i = 1; i < Types.Num(); i++)
+		{
+			if (Types[i - 1] == Types[i])
+			{
+				Types.RemoveAt(i);
+				i--;
+				continue;
+			}
+		}
 	}
 }
