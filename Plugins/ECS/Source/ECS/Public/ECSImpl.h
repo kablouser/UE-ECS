@@ -170,6 +170,16 @@ namespace ECS
 		return *this;
 	}
 	template<typename ...Ts>
+	bool TQuery<Ts...>::TQueryIterator::operator==(const TQuery<Ts...>::TQueryIterator& other) const
+	{
+		return &Collection == &other.Collection && ArchetypeIndex == other.ArchetypeIndex && ComponentIndex == other.ComponentIndex;
+	};
+	template<typename ...Ts>
+	bool TQuery<Ts...>::TQueryIterator::operator!=(const TQuery<Ts...>::TQueryIterator& other) const
+	{
+		return &Collection != &other.Collection || ArchetypeIndex != other.ArchetypeIndex || ComponentIndex != other.ComponentIndex;
+	};
+	template<typename ...Ts>
 	bool TQuery<Ts...>::TQueryIterator::IsValid() const
 	{
 		if (!Collection.ArchetypeComponentsRefs.IsValidIndex(ArchetypeIndex))
@@ -208,6 +218,24 @@ namespace ECS
 	TQuery<Ts...>::TQuery(FEngine& InEngine)
 	{
 		*this = InEngine.GetComponentsOfTypes<Ts...>();
+		Engine = &InEngine;
+	}
+	// TODO IMPL
+	template<typename ...Ts>
+	TOptional<TTuple<Ts*...>> TQuery<Ts...>::Get(const FEntity& Entity) const
+	{
+		if (Engine->IsValidEntity(Entity))
+		{
+			//Engine->
+		}
+		//std::remove_const_t<Ts...>?
+		return TOptional<TTuple<Ts*...>>();
+	}
+	// TODO IMPL
+	template<typename ...Ts>
+	bool TQuery<Ts...>::Contains(const FEntity& Entity) const
+	{
+		return false;
 	}
 	////////////////////////////////////////////////////////////////////////////////////////////
 	template<typename ...Ts>

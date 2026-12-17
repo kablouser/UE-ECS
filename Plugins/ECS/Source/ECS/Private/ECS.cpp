@@ -19,6 +19,7 @@ TODO
 
 TQuery::Get(FEntity) O(1)
 	impl TTuple<Ts*...> TQuery::Get(const FEntity& Entity) const
+bool TQuery<Ts...>::Contains(const FEntity& Entity) const
 
 Actually run start and update. Actually implement subsystem. Hook in tick
 
@@ -38,19 +39,8 @@ Changed<T> for comps and res. Create mut deref wrapper around TQuery results
 ensure you cant do queries with T& and const T because type id doesn't care but our templates do
 */
 
-UE_DISABLE_OPTIMIZATION
 // TODO REMOVE
-template<typename ...WithTypes>
-void PrintTypeNames(ECS::TParameterPack<WithTypes...>)
-{
-	([&]
-		{
-			auto v1 = typeid(WithTypes).raw_name();
-			auto v2 = typeid(WithTypes).name();
-
-			int x36363 = 46456;
-		} (), ...);
-}
+UE_DISABLE_OPTIMIZATION
 
 void UECSSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 {
@@ -62,6 +52,10 @@ void UECSSubsystem::Deinitialize()
 {
 	UE_LOG(LogECS, Display, TEXT("UECSSubsystem::Deinitialize"));
 }
+
+struct FInt { int x; };
+struct FFloat { float x; };
+struct FTag {};
 
 void UECSSubsystem::RunChecks()
 {
@@ -311,9 +305,6 @@ void UECSSubsystem::RunChecks()
 			check(Index != Index2);
 		}
 
-		struct FInt { int x; };
-		struct FFloat { float x; };
-		struct FTag {};
 		{
 			FEngine A;
 			int32 Index0 = A.GetArchetypeIndex<int32, float>();
@@ -447,10 +438,6 @@ void UECSSubsystem::RunChecks()
 	}
 
 	{
-		struct FInt { int x; };
-		struct FFloat { float x; };
-		struct FTag {};
-
 		struct TestSystemEntities
 		{
 			static void System1(TQuery<FInt> Query)
@@ -542,8 +529,6 @@ void UECSSubsystem::RunChecks()
 			check(!Engine.Systems[(int32)EScheduleLabel::Startup][1]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
 			check(Engine.Systems[(int32)EScheduleLabel::Startup][1]->WriteOnlyTypes.Contains(std::type_index(typeid(FFloat))));
 			check(!Engine.Systems[(int32)EScheduleLabel::Startup][1]->ReadOnlyTypes.Contains(std::type_index(typeid(FFloat))));
-
-			//PrintTypeNames(FSystemParamInnerTypes<TQuery<float, int, bool>::Without<double>>::InnerTypes{});
 
 			check(!Engine.Systems[(int32)EScheduleLabel::Startup][2]->WriteOnlyTypes.Contains(std::type_index(typeid(FInt))));
 			check(Engine.Systems[(int32)EScheduleLabel::Startup][2]->ReadOnlyTypes.Contains(std::type_index(typeid(FInt))));
@@ -656,6 +641,66 @@ void UECSSubsystem::RunChecks()
 				TestSystemRW::SystemConstIntWFloat,
 				TestSystemRW::SystemWIntConstFloat,
 				TestSystemRW::SystemWIntWFloat);
+			Engine.Run();
+		}
+
+
+		// TQuery::Get() / TQuery::Contains()
+		{
+			struct TestGetSystem
+			{
+				static void System(
+					TQuery<const FInt> IntQuery,
+					TQuery<const FFloat> FloatQuery,
+					TQuery<const FInt, const FFloat> IntFloatQuery)
+				{
+					int IntQueryLen = 0;
+					int FloatEntities = 0;
+					for (auto [Entity, Comps] : IntQuery)
+					{
+						TOptional<TTuple<const FFloat*>> FloatGet = FloatQuery.Get(Entity);
+						bool FloatContains = FloatQuery.Contains(Entity);
+
+						if (FloatContains)
+						{
+							FloatEntities++;
+						}
+
+						check(FloatGet.IsSet() == FloatContains);
+						if (FloatGet.IsSet())
+						{
+							check(FloatGet.GetValue().Get<0>()->x == 420.f);
+						}
+
+						TOptional<TTuple<const FInt*, const FFloat*>> IntFloatGet = IntFloatQuery.Get(Entity);
+						bool IntFloatContains = IntFloatQuery.Contains(Entity);
+
+						check(IntFloatGet.IsSet() == IntFloatContains);
+						check(FloatContains == IntFloatContains);
+						if (IntFloatGet.IsSet())
+						{
+							check(IntFloatGet.GetValue().Get<0>()->x == 69);
+							check(IntFloatGet.GetValue().Get<1>()->x == 420.f);
+						}
+						else
+						{
+							check(Comps.Get<0>()->x == 0);
+						}
+						IntQueryLen++;
+					}
+
+					check(IntQueryLen == 2);
+					check(FloatEntities == 1);
+				}
+			};
+
+			FEngine Engine;
+			Engine.NewEntityWithComps(FInt{ 0 });
+			Engine.NewEntityWithComps(FInt{ 69 }, FFloat{ 420.f });
+
+			TRACE_BOOKMARK(TEXT("Parallel Test"));
+			SCOPED_NAMED_EVENT(Parallel_Test, FColor::White);
+			Engine.AddSystems(EScheduleLabel::Startup, TestGetSystem::System);
 			Engine.Run();
 		}
 	}

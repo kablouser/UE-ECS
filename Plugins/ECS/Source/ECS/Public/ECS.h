@@ -143,6 +143,9 @@ namespace ECS
 			// Prefix increment
 			TQueryIterator& operator++();
 
+			bool operator== (const TQueryIterator& other) const;
+			bool operator!= (const TQueryIterator& other) const;
+
 			bool IsValid() const;
 		};
 
@@ -152,6 +155,7 @@ namespace ECS
 			TTuple<TArray<TRemoveRefConstType<Ts>>*...> Components;
 		};
 		TArray<FArchetypeComponentsRef> ArchetypeComponentsRefs;
+		FEngine* Engine = nullptr;
 
 		TQueryIterator begin();
 		TQueryIterator end();
@@ -159,10 +163,9 @@ namespace ECS
 		TQuery() = default;
 		TQuery(FEngine&);
 
-		//TTuple<Ts*...> TQuery::Get(const FEntity& Entity) const
-		//{
-		//	return MakeTuple<TTuple<Ts*...>>();
-		//}
+		// may be R or RW
+		TOptional<TTuple<Ts*...>> Get(const FEntity& Entity) const;
+		bool Contains(const FEntity& Entity) const;
 	};
 
 	struct FArchetypeComponentIndex
@@ -243,6 +246,7 @@ namespace ECS
 		// Return : ONLY SAFE IF ARCHETYPES STAYS SAME!
 		template<typename ...Ts>
 		TQuery<Ts...> GetComponentsOfTypes();
+		// TODO consider
 		//template<typename ...Ts>
 		//TTuple<Ts*...> GetComponentsOfEntity(FEntity& Entity, TSet<int32>& ArchetypeIndexWhitelist, FEntities& Entities)
 		//{
